@@ -489,6 +489,302 @@ export interface VideoOptions {
  */
 export type VideoResolution = '360p' | '540p' | '720p' | '1080p';
 
+/**
+ * One tool on the orchestration spec's tool surface. Exactly one binding field
+ * applies per provider kind: `catalog` for `creative_action`, `agent_name` for
+ * `sub_agent`, `skill_slug` for `skill`. `client` and `webhook` need no extra
+ * binding.
+ */
+export interface ToolSpec {
+  /**
+   * Tool name the planner may call
+   */
+  name: string;
+
+  /**
+   * Where the tool executes
+   */
+  provider: 'client' | 'webhook' | 'creative_action' | 'sub_agent' | 'skill';
+
+  /**
+   * Sub-agent name when provider is sub_agent
+   */
+  agent_name?: string | null;
+
+  /**
+   * Catalog id when provider is creative_action
+   */
+  catalog?: string | null;
+
+  /**
+   * Optional hint injected into planner context
+   */
+  context_hint?: string | null;
+
+  /**
+   * Human-readable tool description
+   */
+  description?: string;
+
+  /**
+   * JSON Schema for the tool's arguments
+   */
+  parameters?: { [key: string]: unknown };
+
+  /**
+   * Skill slug when provider is skill
+   */
+  skill_slug?: string | null;
+}
+
+/**
+ * Partner-defined sub-agent. Sub-agents cannot nest; topology is root plus
+ * leaves.
+ */
+export interface OrchestrationAgentDef {
+  description: string;
+
+  name: string;
+
+  /**
+   * System prompt for this sub-agent
+   */
+  system_context: string;
+
+  /**
+   * Tool names this sub-agent may call
+   */
+  tools: Array<string>;
+
+  allow_dynamic_tool_discovery?: boolean;
+
+  max_budget_credits?: number | null;
+
+  max_turns?: number;
+
+  model_override?: string | null;
+
+  /**
+   * Playbook slugs pinned on this sub-agent
+   */
+  skills?: Array<string>;
+
+  timeout_seconds?: number;
+}
+
+/**
+ * Ephemeral request-body playbook. Requires the `inline_skills` capability;
+ * otherwise the request 422s.
+ */
+export interface InlinePlaybook {
+  /**
+   * Playbook body (SKILL.md contents)
+   */
+  guidance: string;
+
+  name: string;
+
+  /**
+   * Sub-skill slugs
+   */
+  allowed_skills?: Array<string> | null;
+
+  allowed_tools?: Array<string> | null;
+
+  /**
+   * Registered schema_ref or ad-hoc JSON Schema
+   */
+  artifact_schema?: string | { [key: string]: unknown } | null;
+
+  generation_defaults?: GenerationConfig | null;
+}
+
+/**
+ * A playbook reference. Provide exactly one of `slug` or `inline`. Durable
+ * slugs require the `sdk_skills` capability; inline bodies require
+ * `inline_skills`.
+ */
+export interface SkillRef {
+  inline?: InlinePlaybook | null;
+
+  /**
+   * Always inject this slug's body into compiled system guidance instead of the
+   * progressive-disclosure menu.
+   */
+  inject?: boolean;
+
+  /**
+   * Durable skill slug resolved against the scope realm
+   */
+  slug?: string | null;
+}
+
+/**
+ * Select a whole skill tree by slug and optional version. Requires the
+ * `sdk_skills` capability.
+ */
+export interface SkillTreeRef {
+  slug: string;
+
+  /**
+   * Tree version label, or omit for latest
+   */
+  version?: string | null;
+}
+
+/**
+ * Checkpoint / profile selection for one provider binding
+ */
+export interface CheckpointRef {
+  keyframe_profile?: 't2i' | 'mref' | 'storyboard' | null;
+
+  uni1_task_type?: string | null;
+}
+
+/**
+ * Provider pin plus default params for one modality
+ */
+export interface GenerationProviderBinding {
+  /**
+   * Known generation provider id, e.g. `uni-1` or `ray-3.2`. Request-level pins
+   * require the `generation_provider_override` capability; without it they are
+   * silently stripped.
+   */
+  provider_id: string;
+
+  checkpoint?: CheckpointRef | null;
+
+  /**
+   * Resolution, duration, stitch strategy, and similar
+   */
+  defaults?: { [key: string]: unknown };
+}
+
+/**
+ * Request-scoped image parameters merged onto the winning image binding after
+ * provider resolution. Not gated by `generation_provider_override`.
+ */
+export interface ImageDefaultsOverlay {
+  aspect_ratio?: string | null;
+}
+
+/**
+ * Per-modality provider bindings and image defaults
+ */
+export interface GenerationConfig {
+  image_defaults_overlay?: ImageDefaultsOverlay | null;
+
+  image_provider?: GenerationProviderBinding | null;
+
+  video_provider?: GenerationProviderBinding | null;
+}
+
+/**
+ * Credit ceilings enforced before dispatch
+ */
+export interface CostPolicy {
+  fail_open?: boolean;
+
+  /**
+   * Hard ceiling across planning plus image plus video
+   */
+  max_total_credits?: number | null;
+
+  /**
+   * Stage role to credit cap
+   */
+  per_stage_caps?: { [key: string]: number };
+}
+
+/**
+ * User-supplied reference image seeded into the storyboard pool
+ */
+export interface ReferenceImageInput {
+  /**
+   * Slot name addressable by skills and the planner
+   */
+  id: string;
+
+  /**
+   * Image ref id or attachment rsid
+   */
+  image_ref: string;
+
+  description?: string | null;
+}
+
+/**
+ * Request-addressable envelope for an orchestrated run. On POST /generations
+ * this becomes a one-shot agentic session (planner turns, tool calls, then
+ * completion). Capability-gated on `orchestration_spec`: silently stripped
+ * without it. Mutually exclusive with `agent_def`, `agent_def_slug`, and
+ * `skip_subagent=true`. Skills, catalog tools, and provider pins have
+ * additional capability gates.
+ */
+export interface OrchestrationSpec {
+  /**
+   * Named sub-agent topology (single level)
+   */
+  agents?: { [key: string]: OrchestrationAgentDef };
+
+  cost_policy?: CostPolicy | null;
+
+  /**
+   * Auto-activated at session start
+   */
+  default_skill?: string | null;
+
+  generation?: GenerationConfig;
+
+  /**
+   * System prompt fragment for the planner
+   */
+  guidance?: string | null;
+
+  /**
+   * Per-session concurrent GPU job cap
+   */
+  max_parallel_jobs?: number | null;
+
+  max_output_tokens?: number | null;
+
+  /**
+   * Planner turn budget for this run
+   */
+  max_turns?: number;
+
+  /**
+   * Planner LLM for this run (provider-prefixed, e.g.
+   * `anthropic/claude-opus-4-8`)
+   */
+  model?: string | null;
+
+  /**
+   * Registered schema_ref, e.g. `unified_storyboard/v1`
+   */
+  output_artifact?: string | null;
+
+  reasoning_effort?: 'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max' | null;
+
+  reference_images?: Array<ReferenceImageInput>;
+
+  skill_tree?: SkillTreeRef | null;
+
+  /**
+   * Playbooks the planner may activate
+   */
+  skills?: Array<SkillRef>;
+
+  spec_version?: number;
+
+  target_duration_seconds?: number | null;
+
+  /**
+   * Tool universe for this run
+   */
+  tools?: Array<ToolSpec>;
+}
+
 export interface GenerationCreateParams {
   /**
    * Text prompt
@@ -534,6 +830,15 @@ export interface GenerationCreateParams {
    * editing.
    */
   model?: Model;
+
+  /**
+   * Orchestration envelope for an agentic one-shot: guidance, tools, sub-agent
+   * topology, skills, generation routing, and cost policy. A request carrying it
+   * becomes a one-shot orchestrated session. Capability-gated on
+   * `orchestration_spec` (silently stripped without it). Mutually exclusive with
+   * `agent_def`, `agent_def_slug`, and `skip_subagent=true`.
+   */
+  orchestration_spec?: OrchestrationSpec | null;
 
   /**
    * Output image format
@@ -620,5 +925,17 @@ export declare namespace Generations {
     type VideoOptions as VideoOptions,
     type VideoResolution as VideoResolution,
     type GenerationCreateParams as GenerationCreateParams,
+    type OrchestrationSpec as OrchestrationSpec,
+    type ToolSpec as ToolSpec,
+    type OrchestrationAgentDef as OrchestrationAgentDef,
+    type InlinePlaybook as InlinePlaybook,
+    type SkillRef as SkillRef,
+    type SkillTreeRef as SkillTreeRef,
+    type CheckpointRef as CheckpointRef,
+    type GenerationProviderBinding as GenerationProviderBinding,
+    type ImageDefaultsOverlay as ImageDefaultsOverlay,
+    type GenerationConfig as GenerationConfig,
+    type CostPolicy as CostPolicy,
+    type ReferenceImageInput as ReferenceImageInput,
   };
 }
